@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Quest Board</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#00aa88">
+
+<style>
+/* ---------- BASE ---------- */
+body {
+  margin:0;
+  font-family: Arial, sans-serif;
+  background:#000;
+  color:white;
+  overflow:hidden;
+}
+
+/* ---------- PARALLAX BACKGROUND ---------- */
+.parallax {
+  position:fixed;
+  inset:0;
+  background-repeat:no-repeat;
+  background-size:cover;
+  pointer-events:none;
+}
+
+#bg-back {
+  background-image:url("black-brick-wall-texture.png");
+  z-index:-3;
+}
+
+/* ---------- HUD ---------- */
+#hud {
+  position:fixed;
+  top:10px;
+  left:10px;
+  background:rgba(0,0,0,.75);
+  padding:12px;
+  border-radius:12px;
+  z-index:999;
+  backdrop-filter: blur(6px);
+}
+
+/* ---------- CATEGORY PANEL ---------- */
+#categories {
+  position:fixed;
+  top:10px;
+  right:10px;
+  background:rgba(0,0,0,.75);
+  padding:10px;
+  border-radius:12px;
+  z-index:999;
+}
+
+#categories button {
+  display:block;
+  width:100%;
+  margin:4px 0;
+}
+
+/* ---------- BOARD ---------- */
+#board {
+  position:relative;
+  width:100vw;
+  height:100vh;
+}
+
+/* ---------- QUEST CARD ---------- */
+.quest {
+  position:absolute;
+  width:240px;
+  padding:14px;
+  border-radius:14px;
+  cursor:grab;
+  background-image:url("quest-bg.png");
+  background-size:cover;
+  box-shadow:0 10px 25px rgba(0,0,0,.7);
+  transition:transform .15s ease, box-shadow .15s ease;
+}
+
+.quest:hover {
+  transform:scale(1.03);
+}
+
+.quest.locked {
+  opacity:.35;
+  pointer-events:none;
+  filter:grayscale(1);
+}
+
+/* ---------- CATEGORY GLOW ---------- */
+.quest[data-category="Work"] { box-shadow:0 0 14px rgba(93,173,226,.6); }
+.quest[data-category="Fitness"] { box-shadow:0 0 14px rgba(88,214,141,.6); }
+.quest[data-category="Learning"] { box-shadow:0 0 14px rgba(175,122,197,.6); }
+.quest[data-category="Personal"] { box-shadow:0 0 14px rgba(244,208,63,.6); }
+
+/* ---------- PROGRESS ---------- */
+.chain-bar {
+  height:8px;
+  background:rgba(255,255,255,.2);
+  border-radius:6px;
+  overflow:hidden;
+  margin:6px 0;
+}
+
+.chain-fill {
+  height:100%;
+  background:linear-gradient(90deg,#00ffcc,#00aa88);
+  transition:width .3s ease;
+}
+
+/* ---------- BUTTONS ---------- */
+button {
+  margin-top:6px;
+  padding:5px 8px;
+  border-radius:6px;
+  background:rgba(0,0,0,.6);
+  color:white;
+  border:1px solid rgba(255,255,255,.2);
+  cursor:pointer;
+}
+
+/* ---------- STEP EDIT POPUP ---------- */
+.step-edit {
+  margin:4px 0;
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.step-edit input[type="text"] {
+  flex:1;
+  padding:3px;
+  border-radius:4px;
+  border:none;
+}
+
+/* ---------- DROPDOWN MODAL ---------- */
+.modal {
+  position:fixed;
+  top:50%;
+  left:50%;
+  transform:translate(-50%,-50%);
+  background:rgba(0,0,0,.9);
+  padding:16px;
+  border-radius:12px;
+  z-index:10000;
+  color:white;
+}
+.modal label {
+  display:block;
+  margin-top:8px;
+  margin-bottom:4px;
+}
+.modal select, .modal input[type="text"], .modal input[type="number"] {
+  width:100%;
+  padding:4px;
+  border-radius:4px;
+  border:none;
+}
+.modal button {
+  margin-top:12px;
+  width:100%;
+  padding:6px;
+}
+</style>
+</head>
+
+<body>
+
+<div id="bg-back" class="parallax"></div>
+
+<!-- HUD -->
+<div id="hud">
+  <div id="xp">XP: 0</div>
+  <div id="level">Level: 1</div>
+  <div id="title">Title: Initiate</div>
+  <button onclick="showAddQuestModal()">+ Add Quest</button>
+</div>
+
+<!-- CATEGORY FILTER -->
+<div id="categories">
+  <button onclick="setCategory('All')">All</button>
+  <button onclick="setCategory('Work')">Work</button>
+  <button onclick="setCategory('Fitness')">Fitness</button>
+  <button onclick="setCategory('Learning')">Learning</button>
+  <button onclick="setCategory('Personal')">Personal</button>
+</div>
+
+<div id="board"></div>
+
+<script>
+const API = location.protocol + "//" + location.hostname + ":5000";
+let quests=[];
+let activeCategory="All";
+const board=document.getElementById("board");
+
+/* ---------- FETCH ---------- */
+function fetchQuests(){
+  fetch(`${API}/quests`)
+    .then(r=>r.json())
+    .then(d=>{
+      quests=d.quests;
+      xp.textContent=`XP: ${d.xp}`;
+      level.textContent=`Level: ${d.level}`;
+      title.textContent=`Title: ${d.title}`;
+      renderBoard();
+    });
+}
+
+/* ---------- RENDER ---------- */
+function renderBoard(){
+  board.innerHTML="";
+
+  quests.forEach(q=>{
+    if(q.status!=="Pending") return;
+    if(activeCategory!=="All" && q.category!==activeCategory) return;
+
+    let locked=false;
+    if(q.chain_id){
+      const prev=quests.find(p=>p.chain_id===q.chain_id && p.step===q.step-1);
+      if(prev && prev.status!=="Complete") locked=true;
+    }
+
+    const el=document.createElement("div");
+    el.className="quest"+(locked?" locked":"");
+    el.dataset.category=q.category||"Other";
+    el.dataset.id=q.id;
+    el.style.left=q.x+"px";
+    el.style.top=q.y+"px";
+
+    /* Steps and Progress */
+    let progressHTML="";
+    if(q.chain_id && q.steps){
+      let stepInputs="";
+      q.steps.forEach((s,i)=>{
+        stepInputs+=`
+          <div class="step-edit">
+            <input type="checkbox" ${s.completed?"checked":""} onchange="toggleStep(${q.id},${i},this)">
+            <input type="text" value="${s.label}" onchange="editStepLabel(${q.id},${i},this)">
+          </div>
+        `;
+      });
+      const completed=q.steps.filter(s=>s.completed).length;
+      const percent=Math.min((completed/q.steps.length)*100,100);
+
+      progressHTML=`
+        ${stepInputs}
+        <div class="chain-bar">
+          <div class="chain-fill" style="width:${percent}%"></div>
+        </div>
+      `;
+    }
+
+    el.innerHTML=`
+      <strong>${q.title}</strong><br>
+      <em>${q.category||"Other"}</em> | Difficulty: ${q.difficulty||"Medium"}<br>
+      ${progressHTML}
+      XP: ${q.xp}<br>
+      <button onclick="completeStep(${q.id})">${q.chain_id?"Complete Step":"Complete Quest"}</button>
+      <button onclick="editQuest(${q.id})">Edit</button>
+      <button onclick="deleteQuest(${q.id})">Delete</button>
+    `;
+
+    enableDrag(el);
+    board.appendChild(el);
+  });
+}
+
+/* ---------- DRAG ---------- */
+let dragged=null,ox=0,oy=0;
+function enableDrag(el){
+  el.onmousedown=e=>{
+    if(e.target.tagName==="INPUT" || e.target.tagName==="BUTTON") return;
+    dragged=el;
+    const r=el.getBoundingClientRect();
+    ox=e.clientX-r.left;
+    oy=e.clientY-r.top;
+    document.onmousemove=drag;
+    document.onmouseup=endDrag;
+  };
+}
+function drag(e){
+  if(!dragged) return;
+  dragged.style.left=(e.clientX-ox)+"px";
+  dragged.style.top=(e.clientY-oy)+"px";
+}
+function endDrag(){
+  if(!dragged) return;
+  const id=+dragged.dataset.id;
+  const q=quests.find(q=>q.id===id);
+  if(q){
+    q.x=parseInt(dragged.style.left);
+    q.y=parseInt(dragged.style.top);
+    fetch(`${API}/quests/${id}`,{
+      method:"PUT",
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(q)
+    });
+  }
+  dragged=null;
+  document.onmousemove=null;
+  document.onmouseup=null;
+}
+
+/* ---------- ADD QUEST MODAL ---------- */
+function showAddQuestModal(){
+  const categories = ["Work","Fitness","Learning","Personal","Other"];
+  const difficulties = ["Easy","Medium","Hard","Extreme"];
+  const modal = document.createElement("div");
+  modal.className="modal";
+  modal.innerHTML=`
+    <label>Title:</label>
+    <input type="text" id="newTitle">
+    <label>Difficulty:</label>
+    <select id="newDifficulty">
+      ${difficulties.map(d=>`<option value="${d}">${d}</option>`).join("")}
+    </select>
+    <label>Category:</label>
+    <select id="newCategory">
+      ${categories.map(c=>`<option value="${c}">${c}</option>`).join("")}
+    </select>
+    <label>Chain ID (optional):</label>
+    <input type="text" id="newChain">
+    <label>Total Steps:</label>
+    <input type="number" id="newSteps" min="1" value="3">
+    <button id="addQuestBtn">Add Quest</button>
+  `;
+  document.body.appendChild(modal);
+
+  document.getElementById("addQuestBtn").onclick=()=>{
+    const title=document.getElementById("newTitle").value.trim();
+    const difficulty=document.getElementById("newDifficulty").value;
+    const category=document.getElementById("newCategory").value;
+    const chainInput=document.getElementById("newChain").value.trim();
+    const totalSteps=+document.getElementById("newSteps").value || 1;
+
+    if(!title) return alert("Title required!");
+
+    const chain = chainInput === "" ? null : Number(chainInput);
+
+    let xp = 50;
+    switch(difficulty.toLowerCase()){
+      case "easy": xp=25; break;
+      case "medium": xp=50; break;
+      case "hard": xp=100; break;
+      case "extreme": xp=200; break;
+    }
+
+    let steps = [];
+    if(chain !== null){
+      for(let i=0;i<totalSteps;i++){
+        steps.push({label:`Step ${i+1}`, completed:false});
+      }
+    }
+
+    fetch(`${API}/quests/0`,{
+      method:"PUT",
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        title,
+        xp,
+        category,
+        chain_id: chain,
+        step: 1,
+        total_steps: steps.length,
+        steps,
+        difficulty,
+        status:"Pending",
+        x:80,
+        y:80
+      })
+    })
+    .then(r=>{
+      if(!r.ok) return r.text().then(t=>{throw new Error(t)});
+      return r.json();
+    })
+    .then(()=>{
+      fetchQuests();
+      document.body.removeChild(modal);
+    })
+    .catch(err=>{
+      alert("Error creating quest: " + err.message);
+    });
+  };
+}
+
+/* ---------- COMPLETE / DELETE ---------- */
+function completeStep(id){
+  fetch(`${API}/quests/${id}/complete`,{method:"POST"})
+    .then(fetchQuests);
+}
+
+function deleteQuest(id){
+  fetch(`${API}/quests/${id}`,{
+    method:"PUT",
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({status:"Deleted"})
+  }).then(fetchQuests);
+}
+
+/* ---------- EDIT FUNCTIONS ---------- */
+function editQuest(id){
+  const q=quests.find(q=>q.id===id);
+  if(!q) return;
+
+  const categories = ["Work","Fitness","Learning","Personal","Other"];
+  const difficulties = ["Easy","Medium","Hard","Extreme"];
+  const modal = document.createElement("div");
+  modal.className="modal";
+  modal.innerHTML = `
+    <label>Title:</label>
+    <input type="text" id="editTitle" value="${q.title}">
+    <label>Difficulty:</label>
+    <select id="editDifficulty">
+      ${difficulties.map(d=>`<option value="${d}" ${d===q.difficulty?"selected":""}>${d}</option>`).join("")}
+    </select>
+    <label>Category:</label>
+    <select id="editCategory">
+      ${categories.map(c=>`<option value="${c}" ${c===q.category?"selected":""}>${c}</option>`).join("")}
+    </select>
+    <button id="saveBtn">Save</button>
+  `;
+  document.body.appendChild(modal);
+
+  document.getElementById("saveBtn").onclick = ()=>{
+    const newTitle = document.getElementById("editTitle").value;
+    const newDifficulty = document.getElementById("editDifficulty").value;
+    const newCategory = document.getElementById("editCategory").value;
+
+    q.title = newTitle;
+    q.difficulty = newDifficulty;
+    q.category = newCategory;
+
+    switch(newDifficulty.toLowerCase()){
+      case "easy": q.xp=25; break;
+      case "medium": q.xp=50; break;
+      case "hard": q.xp=100; break;
+      case "extreme": q.xp=200; break;
+    }
+
+    fetch(`${API}/quests/${id}`,{
+      method:"PUT",
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(q)
+    }).then(()=>{
+      fetchQuests();
+      document.body.removeChild(modal);
+    });
+  };
+}
+
+function toggleStep(qid,sid,checkbox){
+  const q=quests.find(q=>q.id===qid);
+  if(!q) return;
+  q.steps[sid].completed=checkbox.checked;
+  fetch(`${API}/quests/${qid}`,{
+    method:"PUT",
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(q)
+  }).then(fetchQuests);
+}
+
+function editStepLabel(qid,sid,input){
+  const q=quests.find(q=>q.id===qid);
+  if(!q) return;
+  q.steps[sid].label=input.value;
+  fetch(`${API}/quests/${qid}`,{
+    method:"PUT",
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(q)
+  }).then(fetchQuests);
+}
+
+function setCategory(cat){
+  activeCategory=cat;
+  renderBoard();
+}
+
+/* ---------- START ---------- */
+fetchQuests();
+</script>
+
+</body>
+</html>
